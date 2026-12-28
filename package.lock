@@ -46,8 +46,8 @@ Lock {
       url: "https://github.com/jamesward/blood-testcontainers"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "1a1b3ff04a487f0e282eef3c3ed4f721fb8f7772"
-      hash: "blake3:cdf207300f83fc0db8d625b847c74566fafaad76903908035f4a42f693ab9471"
+      commit: "409cfb22c60e7c859cec38f207c6f75cfde9cc00"
+      hash: "blake3:f0f5bc217360236daed619d94dc795c1e9c626619a733710a77fc158b0646ed6"
       deps: ["http", "tar"]
       test_only: true
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
@@ -78,8 +78,8 @@ Lock {
       url: "https://github.com/jamesward/blood-html"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "d9f5a06a38f8c69d515b5a92546a484aef2e78a6"
-      hash: "blake3:1c35927ac868771b872bf43eea3ff896ad9181facc684cbe1b2b4b41cbc2606c"
+      commit: "bb0b97424a7021e20cb26c2dd31b68c8c542d18e"
+      hash: "blake3:104a6e5d58aa47d9be7f3ea29f3a85ce86dc9354f4aedc826bf1b48e0eccbd8d"
       deps: ["html"]
       test_only: true
     }
