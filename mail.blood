@@ -60,6 +60,8 @@ pub fn smtp.header_text(s: str) -> str {
         if c < 32 || c == 127 { clean.push(" ") } else { std.text.push_char(mut clean, c) }
         if c > 126 { plain = false }
     }
+    // A header line is at most 998 bytes: encoded words fold, plain text doesn't.
+    if clean.len() > 300 { plain = false }
     if plain { return clean }
     // An encoded word holds at most 75 characters, so 45 bytes, cut between characters.
     let out = ""
@@ -73,11 +75,25 @@ pub fn smtp.header_text(s: str) -> str {
     out
 }
 
+/// The name beside an address: quoted when it holds a character that could end it or start
+/// another address (RFC 5322 specials).
+priv fn smtp.name_text(name: str) -> str {
+    let text = smtp.header_text(name)
+    // An encoded word holds no specials that count, and mustn't be quoted.
+    let encoded = text != name && text.starts_with("=?UTF-8?B?")
+    let special = false
+    for s in ["(", ")", "<", ">", "[", "]", ":", ";", "@", "\\", ",", ".", "\"", "="] {
+        if text.contains(s) { special = true }
+    }
+    if encoded || !special { return text }
+    "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
 /// The message as it's sent (RFC 5322). Each body is base64, so no line of it is long, or a dot.
 /// With `html`, both are parts of a `multipart/alternative`, the plain text first.
 pub fn smtp.wire_message(name: str, from: str, m: smtp.Message, at: std.time.Timestamp, id: str) -> str {
     let domain = from.split("@")[1].clone()
-    let out = "From: ${smtp.header_text(name)} <$from>\r\nTo: <${m.to}>\r\nSubject: ${smtp.header_text(m.subject)}\r\n"
+    let out = "From: ${smtp.name_text(name)} <$from>\r\nTo: <${m.to}>\r\nSubject: ${smtp.header_text(m.subject)}\r\n"
     out.push("Date: ${std.time.format_civil(std.time.utc(at), "%a, %d %b %Y %H:%M:%S +0000")}\r\nMessage-ID: <$id@$domain>\r\n")
     if m.urgent { out.push("X-Priority: 1\r\nImportance: high\r\n") }
     out.push("Auto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\n")

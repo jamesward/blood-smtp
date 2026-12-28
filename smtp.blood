@@ -181,13 +181,20 @@ priv fn smtp.Link.hear(mut l: smtp.Link) -> str needs { std.sys.Net, std.sys.Pol
     }
 }
 
+/// Why a step was refused. The server chooses the reply, and could quote the message in it, so
+/// only its start is kept.
+pub fn smtp.refusal(step: str, reply: str) -> str {
+    let said = reply.trim().replace("\r\n", " / ")
+    "$step: ${said[0..said.floor_char_boundary(std.num.min<u64>(said.len(), 500))]}"
+}
+
 priv fn smtp.Link.converse(mut l: smtp.Link, steps: [smtp.Step]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { smtp.NotSent } {
     for s in steps {
         if !s.say.is_empty() { l.say(s.say)? }
         let reply = l.hear()?
         if (smtp.reply_code(reply) ?? 0) / 100 != s.wants {
             // The reply names no secret: servers don't echo the login.
-            fail smtp.NotSent { why: "${s.name}: ${reply.trim().replace("\r\n", " / ")}" }
+            fail smtp.NotSent { why: smtp.refusal(s.name, reply) }
         }
     }
     // It's accepted; the goodbye doesn't matter.
@@ -197,6 +204,7 @@ priv fn smtp.Link.converse(mut l: smtp.Link, steps: [smtp.Step]) needs { std.sys
 /// Sends through `c`, one connection for each message.
 pub layer smtp.Mailer.Live(c: smtp.Config): smtp.Mailer needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     fn send(m: smtp.Message) fails { smtp.NotSent } {
+        if !smtp.is_address(c.from) { fail smtp.NotSent { why: "the sender is not an address" } }
         if !smtp.is_address(m.to) { fail smtp.NotSent { why: "not an address" } }
         let id = std.enc.hex_32(smtp.random32() catch { _ => fail smtp.NotSent { why: "no random numbers" } })
         let steps = smtp.steps(c, m.to, smtp.wire_message(c.name, c.from, m, std.sys.Clock.wall(), id))

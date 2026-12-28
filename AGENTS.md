@@ -31,6 +31,15 @@ TESTCONTAINERS_REQUIRED=1 blood test   # needs Docker: smtp_tests.blood sends to
 - A message's subject and text are never logged: log its `kind`.
 - Keep `blood lint` free of findings in this package.
 
+## Hostile input
+
+Keep these (adversarial review, 2026-12):
+
+- A server's reply is untrusted: capped at 16 KiB, never sliced at a byte offset it chose, and only its first 500 bytes go into `NotSent.why`.
+- A header line stays under 998 bytes, a sender's name with RFC 5322 specials is quoted, and `Mailer.Live` refuses a sender or recipient that isn't `smtp.is_address`.
+- `smtp.steps` and `smtp.wire_message` are public and trust their addresses: check them first.
+- Open: `Outbox.Memory` bounds how many messages wait, not their size.
+
 ## Maintenance routine
 
 `.factory/MAINTENANCE.md`, run by a scheduled routine.
