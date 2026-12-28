@@ -24,11 +24,23 @@ pub fn smtp.reply_code(text: str) -> Option<u64> {
         if i < start + 3 { return .Some(0) }
         // `250-` goes on; `250 ` or a bare code ends.
         if text.byte(start + 3) != '-' {
-            return .Some((try std.num.parse_u64(text[start..start + 3])).ok() ?? 0)
+            return .Some(smtp.code_at(text, start))
         }
         start = i + 1
     }
     .None
+}
+
+/// The three digits at `at` as a number, or 0 when they aren't digits. Read byte by byte: a slice
+/// that ends inside a character traps, and the server chooses the bytes.
+priv fn smtp.code_at(text: str, at: u64) -> u64 {
+    let code: u64 = 0
+    for i in at..at + 3 {
+        let digit = text.byte(i)
+        if digit < '0' || digit > '9' { return 0 }
+        code = code * 10 + (digit - '0').to_u64()
+    }
+    code
 }
 
 /// One step of the conversation: what to say, and the class of reply (2xx, 3xx) that lets it go on.

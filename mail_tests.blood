@@ -82,3 +82,8 @@ test "smtp: replies of one line and of several" {
     assert smtp.reply_code("22") is .None
     assert smtp.reply_code("hello there\r\n") is .Some(0)
 }
+
+test "smtp: a malformed reply is no success, and doesn't trap" {
+    for bad in ["\r\n", "\n", "2\r\n", "25\r\n", "22é\r\n", "2é0 ok\r\n", "é50 ok\r\n", "+25 ok\r\n", "25x ok\r\n", "250-one\r\n22é\r\n"] { assert smtp.reply_code(bad) is .Some(0) }
+    assert smtp.reply_code("250 é\r\n") is .Some(250)
+}

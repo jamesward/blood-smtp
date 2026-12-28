@@ -48,3 +48,4 @@ Keep these (adversarial review, 2026-12):
 
 - `html` is a dependency for `html.Html` alone, the type of `Message.html`; blood-html (`whatwg`), which makes it, is a test dependency.
 - Mailpit's image is pinned (`axllent/mailpit:v1.35.1`) as a stand-in for any SMTP server: there's no production version for it to track.
+- Blood 0.0.26 has no SMTP, mail or MIME header code (std, `tls`, `http`), so these stay ours: `smtp.header_text` (RFC 2047 encoded words), `smtp.is_address`, the 76-column base64 bodies, the RFC 5322 `Date:` (`http.date_header` writes HTTP's `GMT` form, and `http` is a test dependency), and `smtp.random32`, since `std.sys.Random.bytes` returns a `Vec<u8>` and TLS takes a `[u8; 32]`.
