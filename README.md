@@ -35,8 +35,8 @@ provide { smtp.Mailer.Live(gmail) } {
 `extra_ca` (PEM) adds certificate authorities to the system's, for a mail server of your own, and
 `timeout_ms` bounds the whole conversation (20 seconds by default).
 
-`smtp.Mailer.Console` prints messages instead of sending them, for development. It prints secret
-ones too, so don't use it where others read the log.
+`smtp.Mailer.Console` prints messages instead of sending them, for development. It prints codes
+and links too, so don't use it where others read the log.
 
 ## HTML
 
@@ -62,12 +62,13 @@ let m = smtp.Message {
     subject: "Your code",
     text: "Your code is 123456\n",
     html: .Some(whatwg.render_page(readme.CodeMail { code: "123456" })),
-    secret: true,
+    kind: "sign-in",
 }
 ```
 
-A message with HTML is sent as `multipart/alternative`, the plain text first. `secret: true` keeps
-its subject out of the log (`m.log_name()`), for messages that let their reader sign in.
+A message with HTML is sent as `multipart/alternative`, the plain text first. Its `kind` says what
+it's about, and is all that the log says of it: a subject or a text can hold a code, a link or
+someone's words.
 
 ## The outbox
 
@@ -82,7 +83,7 @@ provide { smtp.Outbox.Memory(1_000), smtp.Mailer.Live(gmail) } {
 ```
 
 The outbox is in memory only, since a message may let its reader sign in. A message that can't
-be sent is logged by `log_name` and dropped: whoever asked for it can ask again.
+be sent is logged by its `kind` and dropped: whoever asked for it can ask again.
 `smtp.send_waiting()` sends what waits once, and answers how many went.
 
 ## Testing

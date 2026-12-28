@@ -26,15 +26,15 @@ pub layer smtp.Outbox.Memory(max: u64): smtp.Outbox {
     }
 }
 
-/// Sends what waits now, and answers how many were sent. A message that can't be sent is logged
-/// (by `log_name`, so never a secret one's subject) and dropped: whoever asked for it can ask again.
+/// Sends what waits now, and answers how many were sent. A message that can't be sent is logged by
+/// its `kind`, never its subject, and dropped: whoever asked for it can ask again.
 pub fn smtp.send_waiting() -> u64 needs { smtp.Outbox, smtp.Mailer, std.Log } {
     let sent: u64 = 0
     while smtp.Outbox.take() is .Some(m) {
         let done = try smtp.Mailer.send(m)
         match done {
             .Ok(_) => { sent += 1 },
-            .Err(smtp.NotSent { why }) => std.Log.log(.Error, "smtp", "Couldn't send", [.Str("subject", m.log_name()), .Str("error", why)]),
+            .Err(smtp.NotSent { why }) => std.Log.log(.Error, "smtp", "Couldn't send", [.Str("kind", m.kind), .Str("error", why)]),
         }
     }
     sent

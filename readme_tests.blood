@@ -39,11 +39,10 @@ test "readme: HTML" {
         subject: "Your code",
         text: "Your code is 123456\n",
         html: .Some(whatwg.render_page(readme.CodeMail { code: "123456" })),
-        secret: true,
+        kind: "sign-in",
     }
     let page = (m.html.clone() ?? html.Html.empty()).into_str()
     assert page.contains("<p style=\"font-size:32px;font-weight:bold\">123456</p>")
-    assert !m.log_name().contains("code")
     assert smtp.wire_message("My app", "me@example.com", m, std.time.Timestamp { ns: 0 }, "id").contains("multipart/alternative")
 }
 

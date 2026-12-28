@@ -28,7 +28,7 @@ TESTCONTAINERS_REQUIRED=1 blood test   # needs Docker: smtp_tests.blood sends to
 
 - Every code example in README.md has a matching test in `readme_tests.blood`.
 - Nothing a caller passes can add a header or a command, or end the message early: a test in `mail_tests.blood` shows it for each field.
-- A secret message's subject is never logged: log `m.log_name()`.
+- A message's subject and text are never logged: log its `kind`.
 - Keep `blood lint` free of findings in this package.
 
 ## Maintenance routine

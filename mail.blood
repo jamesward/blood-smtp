@@ -12,12 +12,10 @@ pub struct smtp.Message {
     pub html: Option<html.Html> = .None
     /// Marked as important.
     pub urgent: bool = false
-    /// Its subject lets someone sign in, so it's never logged.
-    pub secret: bool = false
+    /// What it's about (`sign-in`, `alert`), which is all the log says of it: never its subject or
+    /// text, which can hold a code, a link or someone's words.
+    pub kind: str = "message"
 }
-
-/// What the log calls it.
-pub fn smtp.Message.log_name(m: smtp.Message) -> str { if m.secret { "(a secret message)" } else { m.subject.clone() } }
 
 /// The message wasn't accepted for delivery.
 @derive(Show)
@@ -30,8 +28,8 @@ pub shareable service smtp.Mailer {
     fn send(m: smtp.Message) fails { smtp.NotSent }
 }
 
-/// Prints messages in place of sending them. That shows secret ones too: never use it where
-/// others read the log.
+/// Prints messages in place of sending them, codes and links included: never use it where others
+/// read the log.
 pub layer smtp.Mailer.Console: smtp.Mailer needs { std.sys.Stdio } {
     fn send(m: smtp.Message) fails { smtp.NotSent } {
         std.sys.Stdio.eprintln("--- To: ${m.to}\n--- Subject: ${m.subject}\n${m.text}\n---")

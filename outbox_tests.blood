@@ -37,19 +37,19 @@ test "outbox: no more than its limit waits" {
     }
 }
 
-test "outbox: what waits is sent in order, and what can't be is logged without a secret and dropped" {
+test "outbox: what waits is sent in order, and what can't be is logged by its kind, never its subject, and dropped" {
     let kept = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move kept)
     let logged = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move logged)
     provide { smtp.Outbox.Memory(10), Kept(kept), Lines(logged) } {
         assert smtp.Outbox.put(to("a@example.com", "one"))
-        assert smtp.Outbox.put(smtp.Message { to: "refused@example.com", subject: "Your code: 123456", text: "", secret: true })
+        assert smtp.Outbox.put(smtp.Message { to: "refused@example.com", subject: "Your code: 123456", text: "", kind: "sign-in" })
         assert smtp.Outbox.put(to("b@example.com", "two"))
         assert smtp.send_waiting() == 2
         assert smtp.Outbox.take() is .None
     }
     assert std.sync.Shared.with_mutex(kept) { mut k => k.clone() } == ["one", "two"]
     let lines = std.sync.Shared.with_mutex(logged) { mut l => l.clone() }
-    assert lines.len() == 1 && lines[0].contains("no such mailbox") && !lines[0].contains("123456")
+    assert lines.len() == 1 && lines[0].contains("no such mailbox") && lines[0].contains("kind=sign-in") && !lines[0].contains("123456")
 }

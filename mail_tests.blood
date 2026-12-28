@@ -40,10 +40,8 @@ test "mail: a message with HTML has it as the second of two parts, after the pla
     assert !smtp.wire_message("Me", "me@example.com", smtp.Message { to: "ann@example.com", subject: "Hi", text: "x" }, std.time.Timestamp { ns: 0 }, "abc").contains("multipart")
 }
 
-test "mail: the log never has a secret message's subject" {
-    let m = smtp.Message { to: "ann@example.com", subject: "Your code: 123456", text: "", secret: true }
-    assert !m.log_name().contains("123456")
-    assert (smtp.Message { to: "ann@example.com", subject: "Hello", text: "" }).log_name() == "Hello"
+test "mail: a message is a message until it says what it's about" {
+    assert (smtp.Message { to: "ann@example.com", subject: "Hello", text: "" }).kind == "message"
 }
 
 test "smtp: replies of one line and of several" {
