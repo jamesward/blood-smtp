@@ -1,0 +1,32 @@
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Blood compiles through Clang and links with lld.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+
+      # Installs the toolchain the manifest pins (`toolchain:`).
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+
+      - run: blood --version
+      # Fetch the dependencies `package.lock` pins.
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      # The tests against Mailpit use the runner's Docker daemon.
+      - run: blood test
+        env:
+          # A Docker test that can't reach the daemon fails instead of passing (testcontainers.should_run).
+          TESTCONTAINERS_REQUIRED: "1"

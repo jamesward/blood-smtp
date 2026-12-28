@@ -1,0 +1,111 @@
+/// Email: a message, who carries it, and how it's written.
+namespace smtp
+
+pub struct smtp.Message {
+    pub to: str
+    pub subject: str
+    /// Plain text; mail programs make its links clickable.
+    pub text: str
+    /// The same as HTML, for mail programs that show it: a `whatwg.Document`, rendered with
+    /// `whatwg.render_page`, its styles inline (`inline_styles: true`), as mail programs drop a
+    /// `<style>`. `None` for plain text only.
+    pub html: Option<html.Html> = .None
+    /// Marked as important.
+    pub urgent: bool = false
+    /// Its subject lets someone sign in, so it's never logged.
+    pub secret: bool = false
+}
+
+/// What the log calls it.
+pub fn smtp.Message.log_name(m: smtp.Message) -> str { if m.secret { "(a secret message)" } else { m.subject.clone() } }
+
+/// The message wasn't accepted for delivery.
+@derive(Show)
+pub struct smtp.NotSent {
+    pub why: str
+}
+
+/// Carries messages. `send` returns only once whoever delivers it has accepted the message.
+pub shareable service smtp.Mailer {
+    fn send(m: smtp.Message) fails { smtp.NotSent }
+}
+
+/// Prints messages in place of sending them. That shows secret ones too: never use it where
+/// others read the log.
+pub layer smtp.Mailer.Console: smtp.Mailer needs { std.sys.Stdio } {
+    fn send(m: smtp.Message) fails { smtp.NotSent } {
+        std.sys.Stdio.eprintln("--- To: ${m.to}\n--- Subject: ${m.subject}\n${m.text}\n---")
+    }
+}
+
+/// An address that can stand in a mail command and a header: ASCII, one `@`, nothing that ends a
+/// line, a command or an address.
+pub fn smtp.is_address(a: str) -> bool {
+    if a.len() < 3 || a.len() > 254 { return false }
+    let ats: u64 = 0
+    for i in 0..a.len() {
+        let b = a.byte(i)
+        if b <= ' ' || b >= 127 || b == '<' || b == '>' || b == '"' || b == ',' || b == ';' || b == '\\' || b == '(' || b == ')' || b == ':' { return false }
+        if b == '@' {
+            ats += 1
+            if i == 0 || i == a.len() - 1 { return false }
+        }
+    }
+    ats == 1
+}
+
+/// A header's text: as it is when plain, encoded (RFC 2047) when not. Line ends can't get through.
+pub fn smtp.header_text(s: str) -> str {
+    let clean = ""
+    let plain = true
+    for c in s.chars() {
+        if c < 32 || c == 127 { clean.push(" ") } else { std.text.push_char(mut clean, c) }
+        if c > 126 { plain = false }
+    }
+    if plain { return clean }
+    // An encoded word holds at most 75 characters, so 45 bytes, cut between characters.
+    let out = ""
+    let at: u64 = 0
+    while at < clean.len() {
+        let end = clean.floor_char_boundary(std.num.min<u64>(at + 42, clean.len()))
+        if at > 0 { out.push("\r\n ") }
+        out.push("=?UTF-8?B?${std.enc.base64_str(std.bytes.of_str(clean[at..end]), .Standard)}?=")
+        at = end
+    }
+    out
+}
+
+/// The message as it's sent (RFC 5322). Each body is base64, so no line of it is long, or a dot.
+/// With `html`, both are parts of a `multipart/alternative`, the plain text first.
+pub fn smtp.wire_message(name: str, from: str, m: smtp.Message, at: std.time.Timestamp, id: str) -> str {
+    let domain = from.split("@")[1].clone()
+    let out = "From: ${smtp.header_text(name)} <$from>\r\nTo: <${m.to}>\r\nSubject: ${smtp.header_text(m.subject)}\r\n"
+    out.push("Date: ${std.time.format_civil(std.time.utc(at), "%a, %d %b %Y %H:%M:%S +0000")}\r\nMessage-ID: <$id@$domain>\r\n")
+    if m.urgent { out.push("X-Priority: 1\r\nImportance: high\r\n") }
+    out.push("Auto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\n")
+    let .Some(page) = m.html else {
+        smtp.push_part(mut out, "text/plain", m.text)
+        return out
+    }
+    // Base64 has no `=` but at its end, and no `_`, so no part can hold this line.
+    let boundary = "=_part_$id"
+    out.push("Content-Type: multipart/alternative; boundary=\"$boundary\"\r\n\r\n")
+    out.push("--$boundary\r\n")
+    smtp.push_part(mut out, "text/plain", m.text)
+    out.push("--$boundary\r\n")
+    smtp.push_part(mut out, "text/html", page.as_str())
+    out.push("--$boundary--\r\n")
+    out
+}
+
+/// A part's headers and its body, in base64.
+priv fn smtp.push_part(mut out: str, kind: str, text: str) {
+    out.push("Content-Type: $kind; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+    let body = std.enc.base64_str(std.bytes.of_str(text), .Standard)
+    let i: u64 = 0
+    while i < body.len() {
+        let end = std.num.min<u64>(i + 76, body.len())
+        out.push("${body[i..end]}\r\n")
+        i = end
+    }
+}

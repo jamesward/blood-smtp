@@ -1,0 +1,109 @@
+/// The mail, sent for real: over TLS from the first byte, signed in with a password, as with
+/// Gmail, to Mailpit in Docker. Without Docker these pass by doing nothing.
+namespace smtp
+
+/// A certificate authority made for these tests only, and the certificate it gave `localhost`.
+/// Its key is gone; the leaf's key is here so that Mailpit can use it, and is no secret.
+priv const TEST_CA: str = """
+-----BEGIN CERTIFICATE-----
+MIIBlDCCATugAwIBAgIUMIXGNNRtyn63SFysohBXoGjI1UcwCgYIKoZIzj0EAwIw
+FzEVMBMGA1UEAwwMc210cCB0ZXN0IENBMCAXDTI2MTIyNzE2Mzg0MloYDzIxMjYx
+MjAzMTYzODQyWjAXMRUwEwYDVQQDDAxzbXRwIHRlc3QgQ0EwWTATBgcqhkjOPQIB
+BggqhkjOPQMBBwNCAAQnKJD4NNnrFdWshMMkYV0YL1jkdjI8m490YiBY+EsUqSra
+GU2eXrp1ow+apy9Z2Z51uPopkk85yRGWpALuWqSDo2MwYTAdBgNVHQ4EFgQUeFYx
+hKdxB0joXPv0cDcjuYKmd4swHwYDVR0jBBgwFoAUeFYxhKdxB0joXPv0cDcjuYKm
+d4swDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwID
+RwAwRAIgZfusvmPyhN+J2Z0cadXBHSbpYewf8rjn7tdEFDFW6S4CIE7dchFH26KA
+7fXlEbB0nnLp80QiYpIxXZybAOPEN5jY
+-----END CERTIFICATE-----
+"""
+
+priv const LEAF_CERT: str = """
+-----BEGIN CERTIFICATE-----
+MIIBvDCCAWKgAwIBAgIUHWUFNT4PmZRmPwUA1sA1FV8r/wAwCgYIKoZIzj0EAwIw
+FzEVMBMGA1UEAwwMc210cCB0ZXN0IENBMCAXDTI2MTIyNzE2Mzg0MloYDzIxMjYx
+MjAzMTYzODQyWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggq
+hkjOPQMBBwNCAAQVcDB3M1TYvX3OL9utd4obqF0OKVDdQhE8fbxA6XOkaUh9uIY/
+r2H31FoHgX2uLLD1XQ11aVzlwl5LecdCHYDDo4GMMIGJMBQGA1UdEQQNMAuCCWxv
+Y2FsaG9zdDAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAK
+BggrBgEFBQcDATAdBgNVHQ4EFgQUezauOSqSNU5xz4Pmt8l8/Rvy48gwHwYDVR0j
+BBgwFoAUeFYxhKdxB0joXPv0cDcjuYKmd4swCgYIKoZIzj0EAwIDSAAwRQIgAkOf
+Yhhrt8GGnIG1ETtpktJO3QS4kn+WSXs8+qtN4w4CIQDMoTTW82nxbvQiG94xTpAy
+gdmXMg1EmOcw8A8yMOdsfg==
+-----END CERTIFICATE-----
+"""
+
+priv const LEAF_KEY: str = """
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgoTH8zHLAKxzkIq8Y
+riUJcOjjkIvsHCAEG9Uu7PjLQgShRANCAAQVcDB3M1TYvX3OL9utd4obqF0OKVDd
+QhE8fbxA6XOkaUh9uIY/r2H31FoHgX2uLLD1XQ11aVzlwl5LecdCHYDD
+-----END PRIVATE KEY-----
+"""
+
+priv const SENDER: str = "sender@example.com"
+priv const APP_PASSWORD: str = "abcdefghijklmnop"
+
+/// Mailpit, with SMTP only over TLS (port 1025) and one account, and its API on port 8025.
+priv fn mailpit() -> testcontainers.Spec needs { testcontainers.Engine } fails { testcontainers.Error } {
+    let image = testcontainers.build("blood-smtp-mailpit:test", [
+        testcontainers.File { path: "Dockerfile", text: "FROM axllent/mailpit:v1.35.1\nCOPY cert.pem key.pem /certs/\n" },
+        testcontainers.File { path: "cert.pem", text: LEAF_CERT.trim() },
+        testcontainers.File { path: "key.pem", text: LEAF_KEY.trim() },
+    ])?
+    let _ = image
+    testcontainers.Spec {
+        image: "blood-smtp-mailpit:test",
+        env: ["MP_SMTP_TLS_CERT=/certs/cert.pem", "MP_SMTP_TLS_KEY=/certs/key.pem", "MP_SMTP_REQUIRE_TLS=true", "MP_SMTP_AUTH=$SENDER:$APP_PASSWORD", "MP_SMTP_DISABLE_RDNS=true", "MP_DISABLE_VERSION_CHECK=true"],
+        ports: [1025, 8025],
+        wait: .Log { text: "accessible via" },
+    }
+}
+
+priv fn smtp_to(port: u16, password: str, ca: str) -> smtp.Config {
+    smtp.Config { host: "localhost", port, user: SENDER, password: password.clone(), from: SENDER, name: "Sender", extra_ca: ca.clone() }
+}
+
+/// What Mailpit's API answers at `path`.
+priv fn api(port: u16, path: str) -> str needs { std.sys.Host } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let r = http.Client.execute(http.ClientRequest.get("http://127.0.0.1:$port$path")) ?? return ""
+        std.text.from_utf8_lossy(r.body).clone()
+    }
+}
+
+test "smtp: a message goes over TLS, signed in, and arrives as it was written" {
+    provide { std.sys.Host, testcontainers.Engine.Live } {
+        if !testcontainers.should_run()? { return }
+        testcontainers.with_container(mailpit()?) { c =>
+            let (mail, web) = (c.host_port(1025)?, c.host_port(8025)?)
+            provide { smtp.Mailer.Live(smtp_to(mail, APP_PASSWORD, TEST_CA)) } {
+                smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "A knob – é", text: "It fits\n.\nTwo M4 screws\n", html: .Some(whatwg.render_page(smtp.TestPage { name: "It fits" })), urgent: true })?
+            }
+            let list = std.json.Cursor.new(api(web, "/api/v1/messages"))
+            assert list.field("total")?.as_u64()? == 1
+            let m = list.field("messages")?.index(0)?
+            assert m.field("Subject")?.as_str()? == "A knob – é"
+            assert m.field("From")?.field("Address")?.as_str()? == SENDER && m.field("To")?.index(0)?.field("Address")?.as_str()? == "ann@example.com"
+            let whole = std.json.Cursor.new(api(web, "/api/v1/message/${m.field("ID")?.as_str()?}"))
+            // The line that's only a dot doesn't end the message early.
+            assert whole.field("Text")?.as_str()?.contains("It fits\n.\nTwo M4 screws") && whole.field("HTML")?.as_str()?.contains("<p style=\"font-weight:bold\">It fits</p>")
+        }?
+    }
+}
+
+test "smtp: a wrong password, or a certificate nobody vouches for, sends nothing and says why" {
+    provide { std.sys.Host, testcontainers.Engine.Live } {
+        if !testcontainers.should_run()? { return }
+        testcontainers.with_container(mailpit()?) { c =>
+            let (mail, web) = (c.host_port(1025)?, c.host_port(8025)?)
+            let m = smtp.Message { to: "ann@example.com", subject: "Test", text: "Hello\n" }
+            let wrong = provide { smtp.Mailer.Live(smtp_to(mail, "not-the-password", TEST_CA)) } { try smtp.Mailer.send(m) }
+            assert wrong.err() is .Some(e) && e.why.starts_with("AUTH: 535") && !e.why.contains("not-the-password")
+            // The system's authorities don't know this one.
+            let untrusted = provide { smtp.Mailer.Live(smtp_to(mail, APP_PASSWORD, "")) } { try smtp.Mailer.send(m) }
+            assert untrusted.err() is .Some(e) && e.why.starts_with("TLS with localhost")
+            assert std.json.Cursor.new(api(web, "/api/v1/messages")).field("total")?.as_u64()? == 0
+        }?
+    }
+}

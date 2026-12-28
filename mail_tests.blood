@@ -1,0 +1,55 @@
+/// What a message looks like on the wire, and what can't get into it.
+namespace smtp
+
+test "mail: addresses that could smuggle a command or a header are refused" {
+    assert smtp.is_address("ann@example.com")
+    for bad in ["", "ann", "ann@", "@example.com", "a@b@c.com", "ann@example.com\r\nBCC: x@y.com", "ann@example.com>", "ann @example.com", "<ann@example.com"] { assert !smtp.is_address(bad) }
+}
+
+test "mail: a message can't add headers or end itself early" {
+    let m = smtp.Message { to: "ann@example.com", subject: "Knob\r\nBcc: eve@example.com", text: "one\n.\n.two\nthree", urgent: true }
+    let wire = smtp.wire_message("Me\r\nBcc: eve@example.com", "me@example.com", m, std.time.Timestamp { ns: 0 }, "id")
+    assert !wire.contains("\r\nBcc:")
+    let parts = wire.split("\r\n\r\n")
+    assert parts.len() == 2 && !parts[1].contains(".")
+    assert parts[1].trim() == std.enc.base64_str(std.bytes.of_str(m.text), .Standard)
+    assert wire.contains("X-Priority: 1\r\n")
+}
+
+@derive(whatwg.Document)
+@whatwg.Document(inline_styles: true, src: """
+    <!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8"><title>Hi</title></head>
+    <body style="font-family:Arial,sans-serif"><p style="font-weight:bold">{{name}}</p></body>
+    </html>
+    """)
+pub struct smtp.TestPage { name: str }
+
+test "mail: a message with HTML has it as the second of two parts, after the plain text" {
+    let page = whatwg.render_page(smtp.TestPage { name: "<rich>" })
+    assert page.as_str().contains("<p style=\"font-weight:bold\">&lt;rich&gt;</p>")
+    let m = smtp.Message { to: "ann@example.com", subject: "Hi", text: "plain\n.\n", html: .Some(page.clone()) }
+    let wire = smtp.wire_message("Me", "me@example.com", m, std.time.Timestamp { ns: 0 }, "abc")
+    assert wire.contains("Content-Type: multipart/alternative; boundary=\"=_part_abc\"\r\n")
+    let parts = wire.split("--=_part_abc")
+    assert parts.len() == 4 && parts[3] == "--\r\n"
+    assert parts[1].contains("Content-Type: text/plain; charset=utf-8") && parts[1].contains(std.enc.base64_str(std.bytes.of_str(m.text), .Standard))
+    assert parts[2].contains("Content-Type: text/html; charset=utf-8") && parts[2].replace("\r\n", "").contains(std.enc.base64_str(std.bytes.of_str(page.as_str()), .Standard))
+    // Without HTML, it's plain text as before.
+    assert !smtp.wire_message("Me", "me@example.com", smtp.Message { to: "ann@example.com", subject: "Hi", text: "x" }, std.time.Timestamp { ns: 0 }, "abc").contains("multipart")
+}
+
+test "mail: the log never has a secret message's subject" {
+    let m = smtp.Message { to: "ann@example.com", subject: "Your code: 123456", text: "", secret: true }
+    assert !m.log_name().contains("123456")
+    assert (smtp.Message { to: "ann@example.com", subject: "Hello", text: "" }).log_name() == "Hello"
+}
+
+test "smtp: replies of one line and of several" {
+    assert smtp.reply_code("250 ok\r\n") is .Some(250)
+    assert smtp.reply_code("250-one\r\n250-two\r\n") is .None
+    assert smtp.reply_code("250-one\r\n250 two\r\n") is .Some(250)
+    assert smtp.reply_code("22") is .None
+    assert smtp.reply_code("hello there\r\n") is .Some(0)
+}

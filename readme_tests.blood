@@ -1,0 +1,58 @@
+/// The README's examples, as tests.
+namespace readme
+
+@derive(whatwg.Document)
+@whatwg.Document(inline_styles: true, src: """
+    <!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8"><title>Your code</title></head>
+    <body style="font-family:Arial,Helvetica,sans-serif">
+    <p style="font-size:32px;font-weight:bold">{{code}}</p>
+    </body>
+    </html>
+    """)
+pub struct readme.CodeMail { code: str }
+
+/// Keeps the subjects of what it's given.
+priv layer Kept(kept: std.sync.Shared<std.sync.Mutex<Vec<str>>>): smtp.Mailer {
+    fn send(m: smtp.Message) fails { smtp.NotSent } { std.sync.Shared.with_mutex(kept) { mut k => k.push(m.subject.clone()) } }
+}
+
+test "readme: sending" {
+    let app_password = "abcdefghijklmnop"
+    let gmail = smtp.Config {
+        host: "smtp.gmail.com",
+        port: 465,
+        user: "me@example.com",
+        password: app_password,
+        from: "me@example.com",
+        name: "My app",
+    }
+    assert gmail.timeout_ms == 20_000 && gmail.extra_ca.is_empty()
+    let steps = smtp.steps(gmail, "ann@example.com", "")
+    assert steps[1].say == "EHLO example.com\r\n" && steps[4].say == "RCPT TO:<ann@example.com>\r\n"
+}
+
+test "readme: HTML" {
+    let m = smtp.Message {
+        to: "ann@example.com",
+        subject: "Your code",
+        text: "Your code is 123456\n",
+        html: .Some(whatwg.render_page(readme.CodeMail { code: "123456" })),
+        secret: true,
+    }
+    let page = (m.html.clone() ?? html.Html.empty()).into_str()
+    assert page.contains("<p style=\"font-size:32px;font-weight:bold\">123456</p>")
+    assert !m.log_name().contains("code")
+    assert smtp.wire_message("My app", "me@example.com", m, std.time.Timestamp { ns: 0 }, "id").contains("multipart/alternative")
+}
+
+test "readme: the outbox" {
+    let kept = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move kept)
+    provide { smtp.Outbox.Memory(1_000), Kept(kept), std.Log.Null } {
+        assert smtp.Outbox.put(smtp.Message { to: "ann@example.com", subject: "Hello", text: "It works.\n" })
+        assert smtp.send_waiting() == 1
+    }
+    assert std.sync.Shared.with_mutex(kept) { mut k => k.clone() } == ["Hello"]
+}
