@@ -26,6 +26,37 @@ test "mail: a message can't add headers or end itself early" {
     """)
 pub struct smtp.TestPage { name: str }
 
+test "mail: a sender's name can't add a second sender" {
+    let m = smtp.Message { to: "ann@example.com", subject: "Hi", text: "x" }
+    let at = std.time.Timestamp { ns: 0 }
+    assert smtp.wire_message("Bank <ceo@bank.example>, Me", "me@example.com", m, at, "id").contains("From: \"Bank <ceo@bank.example>, Me\" <me@example.com>\r\n")
+    assert smtp.wire_message("a\\\" <x@y.z>", "me@example.com", m, at, "id").contains("From: \"a\\\\\\\" <x@y.z>\" <me@example.com>\r\n")
+    assert smtp.wire_message("My app", "me@example.com", m, at, "id").contains("From: My app <me@example.com>\r\n")
+}
+
+test "mail: a long subject or name can't make a header line too long to send" {
+    let long = "a".repeat(2_000)
+    let wire = smtp.wire_message(long, "me@example.com", smtp.Message { to: "ann@example.com", subject: long.clone(), text: "x" }, std.time.Timestamp { ns: 0 }, "id")
+    for line in wire.split("\r\n") { assert line.len() <= 998 }
+}
+
+test "mail: a sender address that could add a command sends nothing" {
+    for bad in ["me", "me@example.com>\r\nRCPT TO:<eve@example.com"] {
+        let c = smtp.Config { host: "localhost", port: 1, user: "u", password: "p", from: bad.clone(), name: "Me" }
+        provide { std.sys.Host, smtp.Mailer.Live(c) } {
+            let done = try smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "Hi", text: "x" })
+            assert done is .Err(e) && e.why == "the sender is not an address"
+        }
+    }
+}
+
+test "smtp: a long reply is cut short before it reaches an error or a log" {
+    let said = "é".repeat(5_000)
+    let why = smtp.refusal("DATA", "554 $said\r\n")
+    assert why.starts_with("DATA: 554 ") && why.len() <= 520
+    assert smtp.refusal("RCPT", "550-no\r\n550 such user\r\n") == "RCPT: 550-no / 550 such user"
+}
+
 test "mail: a message with HTML has it as the second of two parts, after the plain text" {
     let page = whatwg.render_page(smtp.TestPage { name: "<rich>" })
     assert page.as_str().contains("<p style=\"font-weight:bold\">&lt;rich&gt;</p>")
