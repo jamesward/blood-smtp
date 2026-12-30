@@ -92,7 +92,7 @@ priv fn smtp.await_ready(fd: std.os.BorrowedFd, mut poll: std.sys.Poller, writin
 }
 
 /// Connects and shakes hands. Closes everything it opened when it fails.
-priv fn smtp.open_link(c: smtp.Config) -> smtp.Link needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { smtp.NotSent } {
+priv fn smtp.open_link(c: smtp.Config) -> smtp.Link needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { smtp.NotSent } {
     let deadline = std.sys.Clock.now() + c.timeout_ms * 1_000_000
     let roots = smtp.trust(c.extra_ca) catch { e => fail smtp.NotSent { why: "certificate authorities: ${std.text.show(e)}" } }
     let seed: [u8; 32] = smtp.random32() catch { _ => fail smtp.NotSent { why: "no random numbers" } }
@@ -109,7 +109,14 @@ priv fn smtp.open_link(c: smtp.Config) -> smtp.Link needs { std.sys.Net, std.sys
         },
     }
     let config = tls.ClientConfig { server_name: tls.ServerName.Dns { name: c.host.lower() }, roots }
-    loop (hs: tls.io.Handshake = tls.io.Handshake.client_manual(move config, move fd, seed, std.sys.Clock.wall())) {
+    // On failure the handshake closes `fd` itself.
+    let first = tls.io.Handshake.client_manual(move config, move fd, seed, std.sys.Clock.wall()) catch {
+        e => {
+            std.sys.Poll.close(mut poll) ?? ()
+            fail smtp.NotSent { why: "TLS with ${c.host}: ${std.text.show(e)}" }
+        },
+    }
+    loop (hs: tls.io.Handshake = first) {
         let step = hs.advance() catch {
             e => {
                 std.sys.Poll.close(mut poll) ?? ()
@@ -150,7 +157,7 @@ pub fn smtp.random32() -> [u8; 32] needs { std.sys.Random } fails { std.os.Errno
     out
 }
 
-priv fn smtp.Link.say(mut l: smtp.Link, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { smtp.NotSent } {
+priv fn smtp.Link.say(mut l: smtp.Link, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { smtp.NotSent } {
     let data = std.bytes.of_str(text)
     let at: u64 = 0
     while at < data.len() {
@@ -174,7 +181,7 @@ priv fn smtp.Link.say(mut l: smtp.Link, text: str) needs { std.sys.Net, std.sys.
 }
 
 /// The next whole reply.
-priv fn smtp.Link.hear(mut l: smtp.Link) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { smtp.NotSent } {
+priv fn smtp.Link.hear(mut l: smtp.Link) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { smtp.NotSent } {
     let got: std.bytes.Bytes = std.bytes.Bytes.new()
     loop {
         let current = move l.stream
@@ -200,7 +207,7 @@ pub fn smtp.refusal(step: str, reply: str) -> str {
     "$step: ${said[0..said.floor_char_boundary(std.num.min<u64>(said.len(), 500))]}"
 }
 
-priv fn smtp.Link.converse(mut l: smtp.Link, steps: [smtp.Step]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { smtp.NotSent } {
+priv fn smtp.Link.converse(mut l: smtp.Link, steps: [smtp.Step]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { smtp.NotSent } {
     for s in steps {
         if !s.say.is_empty() { l.say(s.say)? }
         let reply = l.hear()?
@@ -214,7 +221,7 @@ priv fn smtp.Link.converse(mut l: smtp.Link, steps: [smtp.Step]) needs { std.sys
 }
 
 /// Sends through `c`, one connection for each message.
-pub layer smtp.Mailer.Live(c: smtp.Config): smtp.Mailer needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+pub layer smtp.Mailer.Live(c: smtp.Config): smtp.Mailer needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
     fn send(m: smtp.Message) fails { smtp.NotSent } {
         if !smtp.is_address(c.from) { fail smtp.NotSent { why: "the sender is not an address" } }
         if !smtp.is_address(m.to) { fail smtp.NotSent { why: "not an address" } }

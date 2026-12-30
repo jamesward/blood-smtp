@@ -19,7 +19,7 @@ TESTCONTAINERS_REQUIRED=1 blood test   # needs Docker: smtp_tests.blood sends to
 ## Layout
 
 - `mail.blood`: `smtp.Message`, the `smtp.Mailer` service, `Mailer.Console`, `smtp.is_address`, and the message as it's sent (`smtp.wire_message`).
-- `smtp.blood`: `smtp.Config`, the conversation (`smtp.steps`), and `Mailer.Live` over `tls.io`.
+- `smtp.blood`: `smtp.Config`, the conversation (`smtp.steps`), and `Mailer.Live` over `tls.io`, which needs a `tls.Tls` layer from its caller (tests provide `tls.Unaudited`, or `tls.Disabled` where no connection is made).
 - `outbox.blood`: `smtp.Outbox`, `Outbox.Memory`, `smtp.send_waiting` and `smtp.deliver`.
 - `smtp_tests.blood`: against Mailpit in Docker, with a certificate authority made for the tests. Each test returns early when `testcontainers.should_run()` is `false`, and fails instead when `TESTCONTAINERS_REQUIRED=1`, which CI sets.
 - `readme_tests.blood`: the README's examples.
@@ -48,4 +48,4 @@ Keep these (adversarial review, 2026-12):
 
 - `html` is a dependency for `html.Html` alone, the type of `Message.html`; blood-html (`whatwg`), which makes it, is a test dependency.
 - Mailpit's image is pinned (`axllent/mailpit:v1.35.1`) as a stand-in for any SMTP server: there's no production version for it to track.
-- Blood 0.0.26 has no SMTP, mail or MIME header code (std, `tls`, `http`), so these stay ours: `smtp.header_text` (RFC 2047 encoded words), `smtp.is_address`, the 76-column base64 bodies, the RFC 5322 `Date:` (`http.date_header` writes HTTP's `GMT` form, and `http` is a test dependency), and `smtp.random32`, since `std.sys.Random.bytes` returns a `Vec<u8>` and TLS takes a `[u8; 32]`.
+- Blood 0.0.27 has no SMTP, mail or MIME header code (std, `tls`, `http`), so these stay ours: `smtp.header_text` (RFC 2047 encoded words), `smtp.is_address`, the 76-column base64 bodies, the RFC 5322 `Date:` (`http.date_header` writes HTTP's `GMT` form, and `http` is a test dependency), and `smtp.random32`, since `std.sys.Random.bytes` returns a `Vec<u8>` and TLS takes a `[u8; 32]`. `smtp.trust` stays too: `tls.TrustStore` has `system()` and `from_pem`, but nothing that picks between them.

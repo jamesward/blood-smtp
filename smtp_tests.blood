@@ -65,7 +65,7 @@ priv fn smtp_to(port: u16, password: str, ca: str) -> smtp.Config {
 }
 
 /// What Mailpit's API answers at `path`.
-priv fn api(port: u16, path: str) -> str needs { std.sys.Host } {
+priv fn api(port: u16, path: str) -> str needs { std.sys.Host, tls.Tls } {
     provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         let r = http.Client.execute(http.ClientRequest.get("http://127.0.0.1:$port$path")) ?? return ""
         std.text.from_utf8_lossy(r.body).clone()
@@ -73,7 +73,7 @@ priv fn api(port: u16, path: str) -> str needs { std.sys.Host } {
 }
 
 test "smtp: a message goes over TLS, signed in, and arrives as it was written" {
-    provide { std.sys.Host, testcontainers.Engine.Live } {
+    provide { std.sys.Host, testcontainers.Engine.Live, tls.Unaudited } {
         if !testcontainers.should_run()? { return }
         testcontainers.with_container(mailpit()?) { c =>
             let (mail, web) = (c.host_port(1025)?, c.host_port(8025)?)
@@ -93,7 +93,7 @@ test "smtp: a message goes over TLS, signed in, and arrives as it was written" {
 }
 
 test "smtp: a wrong password, or a certificate nobody vouches for, sends nothing and says why" {
-    provide { std.sys.Host, testcontainers.Engine.Live } {
+    provide { std.sys.Host, testcontainers.Engine.Live, tls.Unaudited } {
         if !testcontainers.should_run()? { return }
         testcontainers.with_container(mailpit()?) { c =>
             let (mail, web) = (c.host_port(1025)?, c.host_port(8025)?)

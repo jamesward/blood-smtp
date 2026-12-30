@@ -43,7 +43,7 @@ test "mail: a long subject or name can't make a header line too long to send" {
 test "mail: a sender address that could add a command sends nothing" {
     for bad in ["me", "me@example.com>\r\nRCPT TO:<eve@example.com"] {
         let c = smtp.Config { host: "localhost", port: 1, user: "u", password: "p", from: bad.clone(), name: "Me" }
-        provide { std.sys.Host, smtp.Mailer.Live(c) } {
+        provide { std.sys.Host, tls.Disabled, smtp.Mailer.Live(c) } {
             let done = try smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "Hi", text: "x" })
             assert done is .Err(e) && e.why == "the sender is not an address"
         }
