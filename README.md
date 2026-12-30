@@ -25,10 +25,14 @@ let gmail = smtp.Config {
     from: "me@example.com",
     name: "My app",
 }
-provide { smtp.Mailer.Live(gmail) } {
+provide { tls.Unaudited, smtp.Mailer.Live(gmail) } {
     smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "Hello", text: "It works.\n" })?
 }
 ```
+
+`smtp.Mailer.Live` needs a `tls.Tls` layer: `tls.Unaudited` is Blood's own TLS. Provide it once, at
+`main` or a test's root, beside the mailer or above it, and add
+`Dep { name: "tls", source: .Blood, caps: [.Fs] }` to your `package.blood`.
 
 `smtp.Mailer.send` returns once the server has accepted the message, and fails with
 `smtp.NotSent`, whose `why` says what went wrong. It opens one connection for each message.
@@ -76,7 +80,7 @@ Sending takes seconds. A request can leave the message in an `smtp.Outbox` inste
 `smtp.deliver` sends what waits, in a task of its own, until its scope is cancelled:
 
 ```blood
-provide { smtp.Outbox.Memory(1_000), smtp.Mailer.Live(gmail) } {
+provide { tls.Unaudited, smtp.Outbox.Memory(1_000), smtp.Mailer.Live(gmail) } {
     let mailer = fork { smtp.deliver() }
     // ... serve requests that call smtp.Outbox.put(m), which is `false` when 1,000 wait ...
 }

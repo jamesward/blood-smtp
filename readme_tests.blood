@@ -31,6 +31,16 @@ test "readme: sending" {
     assert gmail.timeout_ms == 20_000 && gmail.extra_ca.is_empty()
     let steps = smtp.steps(gmail, "ann@example.com", "")
     assert steps[1].say == "EHLO example.com\r\n" && steps[4].say == "RCPT TO:<ann@example.com>\r\n"
+    // The README's `provide`, with a sender that stops it before it connects.
+    let sent = provide { std.sys.Host } { try readme.send_hello(smtp.Config { from: "not an address", ..gmail }) }
+    assert sent.err() is .Some(e) && e.why == "the sender is not an address"
+}
+
+/// The README's sending example.
+priv fn readme.send_hello(gmail: smtp.Config) needs { std.sys.Host } fails { smtp.NotSent } {
+    provide { tls.Unaudited, smtp.Mailer.Live(gmail) } {
+        smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "Hello", text: "It works.\n" })?
+    }
 }
 
 test "readme: HTML" {
