@@ -10,20 +10,25 @@ pub shareable service smtp.Outbox {
 
 /// At most `max` messages wait, in the order they came.
 pub layer smtp.Outbox.Memory(max: u64): smtp.Outbox {
-    let waiting: std.sync.Shared<std.sync.Mutex<Vec<smtp.Message>>> = std.sync.Shared.new_mutex<Vec<smtp.Message>>([])
+    let waiting: std.sync.Channel<smtp.Message> = smtp.waiting_room(max)
+    defer smtp.close_waiting_room(move waiting)
 
     fn put(m: smtp.Message) -> bool {
-        std.sync.Shared.with_mutex(waiting) { mut v =>
-            if v.len() >= max { false } else {
-                v.push(m.clone())
-                true
-            }
-        }
+        // A channel of capacity 0 has no bound: an outbox of 0 holds nothing.
+        if max == 0 { return false }
+        std.sync.Channel.try_send(waiting, m.clone()).is_ok()
     }
 
     fn take() -> Option<smtp.Message> {
-        std.sync.Shared.with_mutex(waiting) { mut v => (try v.remove(0)).ok() }
+        std.sync.Channel.try_recv(waiting).ok()
     }
+}
+
+priv fn smtp.waiting_room(max: u64) -> std.sync.Channel<smtp.Message> { std.sync.Channel.new<smtp.Message>(max) }
+
+/// What still waits when the outbox goes is dropped, as it's only in memory.
+priv fn smtp.close_waiting_room(move waiting: std.sync.Channel<smtp.Message>) {
+    let _ = std.sync.Channel.into_vec(move waiting)
 }
 
 /// Sends what waits now, and answers how many were sent. A message that can't be sent is logged by

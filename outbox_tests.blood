@@ -9,23 +9,6 @@ priv layer Kept(kept: std.sync.Shared<std.sync.Mutex<Vec<str>>>): smtp.Mailer {
     }
 }
 
-/// Keeps each line logged, with its fields.
-priv layer Lines(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {
-    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-
-    fn emit(_level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
-        let line = "$target: $msg"
-        for f in fields { if f is .Str(k, v) { line.push(" $k=$v") } }
-        std.sync.Shared.with_mutex(lines) { mut l => l.push(line) }
-    }
-
-    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
-
-    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
-        let _ = std.log.SpanOpen.into_parts(move open)
-    }
-}
-
 priv fn to(address: str, subject: str) -> smtp.Message { smtp.Message { to: address.clone(), subject: subject.clone(), text: "" } }
 
 test "outbox: no more than its limit waits" {
@@ -35,21 +18,25 @@ test "outbox: no more than its limit waits" {
         assert smtp.Outbox.take() is .Some(m) && m.subject == "one"
         assert smtp.Outbox.put(to("c@example.com", "three"))
     }
+    provide { smtp.Outbox.Memory(0) } {
+        assert !smtp.Outbox.put(to("a@example.com", "one")) && smtp.Outbox.take() is .None
+    }
 }
 
 test "outbox: what waits is sent in order, and what can't be is logged by its kind, never its subject, and dropped" {
     let kept = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move kept)
-    let logged = std.sync.Shared.new_mutex<Vec<str>>([])
-    defer std.sync.Shared.release_mutex(move logged)
-    provide { smtp.Outbox.Memory(10), Kept(kept), Lines(logged) } {
+    provide { smtp.Outbox.Memory(10), Kept(kept), std.Log.Sim } {
         assert smtp.Outbox.put(to("a@example.com", "one"))
         assert smtp.Outbox.put(smtp.Message { to: "refused@example.com", subject: "Your code: 123456", text: "", kind: "sign-in" })
         assert smtp.Outbox.put(to("b@example.com", "two"))
         assert smtp.send_waiting() == 2
         assert smtp.Outbox.take() is .None
+        let events = std.sim.Log.events()
+        assert events.len() == 1 && events[0].target == "smtp" && !events[0].msg.contains("123456")
+        let said = ""
+        for f in events[0].fields { if f.value is .Str(v) { said.push(" ${f.key}=$v") } }
+        assert said.contains("error=no such mailbox") && said.contains("kind=sign-in") && !said.contains("123456")
     }
     assert std.sync.Shared.with_mutex(kept) { mut k => k.clone() } == ["one", "two"]
-    let lines = std.sync.Shared.with_mutex(logged) { mut l => l.clone() }
-    assert lines.len() == 1 && lines[0].contains("no such mailbox") && lines[0].contains("kind=sign-in") && !lines[0].contains("123456")
 }
