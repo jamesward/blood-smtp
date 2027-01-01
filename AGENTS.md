@@ -18,7 +18,7 @@ TESTCONTAINERS_REQUIRED=1 blood test   # needs Docker: smtp_tests.blood sends to
 
 ## Layout
 
-- `mail.blood`: `smtp.Message`, the `smtp.Mailer` service, `Mailer.Console`, `smtp.is_address`, and the message as it's sent (`smtp.wire_message`).
+- `mail.blood`: `smtp.Message`, the `smtp.Mailer` service, `Mailer.Console`, `Mailer.Memory` with its `smtp.Sent` for tests, `smtp.is_address`, and the message as it's sent (`smtp.wire_message`).
 - `smtp.blood`: `smtp.Config`, the conversation (`smtp.steps`), and `Mailer.Live` over `tls.io`, which needs a `tls.Tls` layer from its caller (tests provide `tls.Unaudited`, or `tls.Disabled` where no connection is made).
 - `outbox.blood`: `smtp.Outbox`, `Outbox.Memory`, `smtp.send_waiting` and `smtp.deliver`.
 - `smtp_tests.blood`: against Mailpit in Docker, with a certificate authority made for the tests. Each test returns early when `testcontainers.should_run()` is `false`, and fails instead when `TESTCONTAINERS_REQUIRED=1`, which CI sets.

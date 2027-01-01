@@ -10,6 +10,7 @@ byte (port 465, as Gmail offers it), signed in with a password. Package and name
 - An address or a subject can't add a header or a command: `smtp.is_address` refuses what could,
   and subjects are encoded (RFC 2047). Bodies are base64, so no line of theirs can end the message.
 - An outbox in memory lets a request leave a message to be sent in the background.
+- A mailer in memory keeps what it's given, for tests to read.
 
 > Blood is pre-alpha, and so is this library. Blood's TLS (`pkg/tls`), which it sends with, is
 > unaudited.
@@ -89,6 +90,30 @@ provide { tls.Unaudited, smtp.Outbox.Memory(1_000), smtp.Mailer.Live(gmail) } {
 The outbox is in memory only, since a message may let its reader sign in. A message that can't
 be sent is logged by its `kind` and dropped: whoever asked for it can ask again.
 `smtp.send_waiting()` sends what waits once, and answers how many went.
+
+## Testing what's sent
+
+`smtp.Mailer.Memory(max)` keeps messages in place of sending them, and `smtp.Sent`, which it also
+provides, lets a test read them: `take()` answers the oldest one not yet taken (`None` when there's
+none), and `all()` answers all of them, oldest first, without taking them. Each is the
+`smtp.Message` that was sent, with its `to` and its `kind`:
+
+```blood
+fn readme.invite(to: str) needs { smtp.Mailer } fails { smtp.NotSent } {
+    smtp.Mailer.send(smtp.Message { to: to.clone(), subject: "Join us", text: "https://example.com/join\n", kind: "invite" })?
+}
+
+provide { smtp.Mailer.Memory(100) } {
+    readme.invite("ann@example.com")?
+    let .Some(m) = smtp.Sent.take() else { assert false; return }
+    assert m.to == "ann@example.com" && m.kind == "invite" && m.text.contains("/join")
+}
+```
+
+Like `smtp.Mailer.Live`, it fails with `smtp.NotSent` for a recipient that isn't an address. It
+also fails while `max` messages are kept and not taken, so a test that never takes them can't
+fill the memory. Both services are shareable: a server in a `fork` below the `provide` sends to
+the same memory that the test reads. It needs no TLS.
 
 ## Testing
 

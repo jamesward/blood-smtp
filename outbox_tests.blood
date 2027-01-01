@@ -1,14 +1,6 @@
 /// What waits, and what becomes of a message that can't be sent.
 namespace smtp
 
-/// Keeps what it's given, but refuses the address `refused@example.com`.
-priv layer Kept(kept: std.sync.Shared<std.sync.Mutex<Vec<str>>>): smtp.Mailer {
-    fn send(m: smtp.Message) fails { smtp.NotSent } {
-        if m.to == "refused@example.com" { fail smtp.NotSent { why: "no such mailbox" } }
-        std.sync.Shared.with_mutex(kept) { mut k => k.push(m.subject.clone()) }
-    }
-}
-
 priv fn to(address: str, subject: str) -> smtp.Message { smtp.Message { to: address.clone(), subject: subject.clone(), text: "" } }
 
 test "outbox: no more than its limit waits" {
@@ -24,11 +16,10 @@ test "outbox: no more than its limit waits" {
 }
 
 test "outbox: what waits is sent in order, and what can't be is logged by its kind, never its subject, and dropped" {
-    let kept = std.sync.Shared.new_mutex<Vec<str>>([])
-    defer std.sync.Shared.release_mutex(move kept)
-    provide { smtp.Outbox.Memory(10), Kept(kept), std.Log.Sim } {
+    provide { smtp.Outbox.Memory(10), smtp.Mailer.Memory(10), std.Log.Sim } {
         assert smtp.Outbox.put(to("a@example.com", "one"))
-        assert smtp.Outbox.put(smtp.Message { to: "refused@example.com", subject: "Your code: 123456", text: "", kind: "sign-in" })
+        // Not an address, which the mailer refuses.
+        assert smtp.Outbox.put(smtp.Message { to: "refused", subject: "Your code: 123456", text: "", kind: "sign-in" })
         assert smtp.Outbox.put(to("b@example.com", "two"))
         assert smtp.send_waiting() == 2
         assert smtp.Outbox.take() is .None
@@ -36,7 +27,7 @@ test "outbox: what waits is sent in order, and what can't be is logged by its ki
         assert events.len() == 1 && events[0].target == "smtp" && !events[0].msg.contains("123456")
         let said = ""
         for f in events[0].fields { if f.value is .Str(v) { said.push(" ${f.key}=$v") } }
-        assert said.contains("error=no such mailbox") && said.contains("kind=sign-in") && !said.contains("123456")
+        assert said.contains("error=not an address") && said.contains("kind=sign-in") && !said.contains("123456")
+        assert [m.subject.clone() for m in smtp.Sent.all()] == ["one", "two"]
     }
-    assert std.sync.Shared.with_mutex(kept) { mut k => k.clone() } == ["one", "two"]
 }
