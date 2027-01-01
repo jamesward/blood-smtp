@@ -13,11 +13,6 @@ namespace readme
     """)
 pub struct readme.CodeMail { code: str }
 
-/// Keeps the subjects of what it's given.
-priv layer Kept(kept: std.sync.Shared<std.sync.Mutex<Vec<str>>>): smtp.Mailer {
-    fn send(m: smtp.Message) fails { smtp.NotSent } { std.sync.Shared.with_mutex(kept) { mut k => k.push(m.subject.clone()) } }
-}
-
 test "readme: sending" {
     let app_password = "abcdefghijklmnop"
     let gmail = smtp.Config {
@@ -57,11 +52,23 @@ test "readme: HTML" {
 }
 
 test "readme: the outbox" {
-    let kept = std.sync.Shared.new_mutex<Vec<str>>([])
-    defer std.sync.Shared.release_mutex(move kept)
-    provide { smtp.Outbox.Memory(1_000), Kept(kept), std.Log.Null } {
+    provide { smtp.Outbox.Memory(1_000), smtp.Mailer.Memory(10), std.Log.Null } {
         assert smtp.Outbox.put(smtp.Message { to: "ann@example.com", subject: "Hello", text: "It works.\n" })
         assert smtp.send_waiting() == 1
+        assert [m.subject.clone() for m in smtp.Sent.all()] == ["Hello"]
     }
-    assert std.sync.Shared.with_mutex(kept) { mut k => k.clone() } == ["Hello"]
+}
+
+test "readme: testing what's sent" {
+    provide { smtp.Mailer.Memory(100) } {
+        readme.invite("ann@example.com")?
+        let .Some(m) = smtp.Sent.take() else { assert false; return }
+        assert m.to == "ann@example.com" && m.kind == "invite" && m.text.contains("/join")
+        assert smtp.Sent.take() is .None
+    }
+}
+
+/// The README's code under test.
+priv fn readme.invite(to: str) needs { smtp.Mailer } fails { smtp.NotSent } {
+    smtp.Mailer.send(smtp.Message { to: to.clone(), subject: "Join us", text: "https://example.com/join\n", kind: "invite" })?
 }

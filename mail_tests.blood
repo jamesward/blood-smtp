@@ -87,3 +87,35 @@ test "smtp: a malformed reply is no success, and doesn't trap" {
     for bad in ["\r\n", "\n", "2\r\n", "25\r\n", "22é\r\n", "2é0 ok\r\n", "é50 ok\r\n", "+25 ok\r\n", "25x ok\r\n", "250-one\r\n22é\r\n"] { assert smtp.reply_code(bad) is .Some(0) }
     assert smtp.reply_code("250 é\r\n") is .Some(250)
 }
+
+test "mail: Mailer.Memory keeps messages for tests, in order, up to its limit" {
+    provide { smtp.Mailer.Memory(2) } {
+        smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "one", text: "", kind: "sign-in" })?
+        smtp.Mailer.send(smtp.Message { to: "bob@example.com", subject: "two", text: "" })?
+        let full = try smtp.Mailer.send(smtp.Message { to: "cat@example.com", subject: "three", text: "" })
+        assert full.err() is .Some(e) && e.why == "2 messages are kept and not taken"
+        assert [m.subject.clone() for m in smtp.Sent.all()] == ["one", "two"]
+        assert smtp.Sent.take() is .Some(m) && m.to == "ann@example.com" && m.kind == "sign-in"
+        smtp.Mailer.send(smtp.Message { to: "cat@example.com", subject: "three", text: "" })?
+        assert [m.subject.clone() for m in smtp.Sent.all()] == ["two", "three"]
+        // Like `Mailer.Live`, it refuses what couldn't be sent.
+        let bad = try smtp.Mailer.send(smtp.Message { to: "ann@example.com\r\nBcc: eve@example.com", subject: "x", text: "" })
+        assert bad.err() is .Some(e) && e.why == "not an address"
+        assert smtp.Sent.take() is .Some(_) && smtp.Sent.take() is .Some(_) && smtp.Sent.take() is .None
+    }
+    provide { smtp.Mailer.Memory(0) } {
+        assert (try smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "one", text: "" })).is_err()
+        assert smtp.Sent.all().is_empty()
+    }
+}
+
+test "mail: Mailer.Memory keeps what another task sends" {
+    provide { std.tasks.Tasks.Deterministic, smtp.Mailer.Memory(10) } {
+        let sent = scope {
+            let sender = fork { try smtp.Mailer.send(smtp.Message { to: "ann@example.com", subject: "Hello", text: "" }) }
+            std.tasks.Task.join_ok(move sender)
+        }
+        assert sent.is_ok()
+        assert smtp.Sent.take() is .Some(m) && m.subject == "Hello"
+    }
+}

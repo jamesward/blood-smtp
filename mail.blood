@@ -36,6 +36,45 @@ pub layer smtp.Mailer.Console: smtp.Mailer needs { std.sys.Stdio } {
     }
 }
 
+/// What `Mailer.Memory` was given, for tests to read.
+pub shareable service smtp.Sent {
+    /// The oldest message not yet taken, and takes it, which makes room for another.
+    fn take() -> Option<smtp.Message>
+    /// The messages not yet taken, oldest first, leaving them there.
+    fn all() -> Vec<smtp.Message>
+}
+
+/// Keeps messages in memory in place of sending them, for tests, which read them with `smtp.Sent`.
+/// Like `Mailer.Live`, it refuses a recipient that isn't `smtp.is_address`, and it refuses every
+/// message while `max` are kept and not taken.
+pub layer smtp.Mailer.Memory(max: u64): smtp.Mailer, smtp.Sent {
+    let kept: std.sync.Shared<std.sync.Mutex<Vec<smtp.Message>>> = smtp.sent_box()
+    defer smtp.close_sent_box(move kept)
+
+    fn send(m: smtp.Message) fails { smtp.NotSent } {
+        if !smtp.is_address(m.to) { fail smtp.NotSent { why: "not an address" } }
+        let room = std.sync.Shared.with_mutex(kept) { mut k =>
+            if k.len() >= max { return false }
+            k.push(m.clone())
+            true
+        }
+        if !room { fail smtp.NotSent { why: "$max messages are kept and not taken" } }
+    }
+
+    fn take() -> Option<smtp.Message> {
+        std.sync.Shared.with_mutex(kept) { mut k => (try k.remove(0)).ok() }
+    }
+
+    fn all() -> Vec<smtp.Message> {
+        std.sync.Shared.with_mutex(kept) { mut k => k.clone() }
+    }
+}
+
+priv fn smtp.sent_box() -> std.sync.Shared<std.sync.Mutex<Vec<smtp.Message>>> { std.sync.Shared.new_mutex<Vec<smtp.Message>>([]) }
+
+/// What wasn't taken when the mailer goes is dropped.
+priv fn smtp.close_sent_box(move kept: std.sync.Shared<std.sync.Mutex<Vec<smtp.Message>>>) { std.sync.Shared.release_mutex(move kept) }
+
 /// An address that can stand in a mail command and a header: ASCII, one `@`, nothing that ends a
 /// line, a command or an address.
 pub fn smtp.is_address(a: str) -> bool {
